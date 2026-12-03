@@ -100,7 +100,11 @@ def write_pid() -> None:
 def clear_pid() -> None:
     try:
         if PID_FILE.is_file() and PID_FILE.read_text(encoding="utf-8").strip() == str(os.getpid()):
-            PID_FILE.unlink()
+            trash_dir = Path.home() / ".Trash"
+            if trash_dir.is_dir():
+                PID_FILE.rename(trash_dir / f"zerorelay-pid-{os.getpid()}")
+            else:
+                PID_FILE.write_text("", encoding="utf-8")
     except OSError:
         pass
 

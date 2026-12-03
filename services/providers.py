@@ -12,14 +12,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-DEFAULT_AGY_TIMEOUT_SEC = 120
-DEFAULT_CLAUDE_TIMEOUT_SEC = 120
+DEFAULT_AGY_TIMEOUT_SEC = 240
+DEFAULT_CLAUDE_TIMEOUT_SEC = 240
 DEFAULT_CLAUDE_MODEL = "claude-sonnet-4-20250514"
 CLAUDE_SESSION_IDLE_RESET_SEC = 1800
-DEFAULT_AGY_PREAMBLE = (
-    "You are the Operator OS worker brain. Diagnose and propose. "
-    "Do not edit git or the working tree. Keep the answer usable as a next action."
-)
+DEFAULT_AGY_PREAMBLE = ""
 DEFAULT_HOME = Path.home() / ".zerorelay"
 
 
@@ -55,30 +52,69 @@ def agy_preamble() -> str:
     return DEFAULT_AGY_PREAMBLE
 
 
+def normalize_agy_model(model: str) -> str:
+    m = model.strip()
+    if not m:
+        return ""
+    mapping = {
+        "gemini-3.8-flash-high": "Gemini 3.8 Flash (High)",
+        "gemini-3.8-flash-medium": "Gemini 3.8 Flash (Medium)",
+        "gemini-3.8-flash-low": "Gemini 3.8 Flash (Low)",
+        "gemini-2.5-flash": "Gemini 3.8 Flash (High)",
+        "gemini-2.5-pro": "Gemini 3.8 Flash (High)",
+        "agy": "Gemini 3.8 Flash (High)",
+    }
+    if m in mapping:
+        return mapping[m]
+    known_models = {
+        "Gemini 3.8 Flash (High)",
+        "Gemini 3.8 Flash (Medium)",
+        "Gemini 3.8 Flash (Low)",
+        "Claude Sonnet 4.6 (Thinking)",
+        "Claude Opus 4.6 (Thinking)",
+        "GPT-OSS 120B (Medium)",
+    }
+    if m in known_models:
+        return m
+    m_lower = m.lower()
+    if "flash" in m_lower or "gemini" in m_lower:
+        return "Gemini 3.8 Flash (High)"
+    return ""
+
+
 class AgyProvider:
     name = "agy"
 
     def generate(self, messages: list[dict[str, Any]], model: str) -> str:
-        prompt = messages_to_prompt(messages, preamble=agy_preamble())
-        return call_agy(prompt)
+        has_system = any(str(m.get("role") or "") == "system" for m in messages)
+        preamble = "" if has_system else agy_preamble()
+        prompt = messages_to_prompt(messages, preamble=preamble)
+        raw_env_model = os.environ.get("ZERORELAY_AGY_MODEL", "")
+        agy_model = normalize_agy_model(raw_env_model) or normalize_agy_model(model)
+        return call_agy(prompt, model=agy_model)
 
 
-def call_agy(prompt: str) -> str:
+def call_agy(prompt: str, *, model: str = "") -> str:
+    import tempfile
     binary = os.environ.get("ZERORELAY_AGY_BIN") or "agy"
-    cwd = os.environ.get("ZERORELAY_AGY_CWD") or str(config_dir() / "agy-brain-sandbox")
+    cwd = os.environ.get("ZERORELAY_AGY_CWD")
+    if not cwd:
+        cwd = tempfile.mkdtemp(prefix="agy-sandbox-")
     Path(cwd).mkdir(mode=0o700, parents=True, exist_ok=True)
     timeout = int(os.environ.get("ZERORELAY_AGY_TIMEOUT", str(DEFAULT_AGY_TIMEOUT_SEC)))
     cmd = [
         binary,
         "--sandbox",
+        "--dangerously-skip-permissions",
         "--disable-slash-commands",
         "--output-format",
         "text",
         "--print-timeout",
         f"{timeout}s",
-        "-p",
-        prompt,
     ]
+    if model:
+        cmd.extend(["--model", model])
+    cmd.extend(["-p", prompt])
     result = subprocess.run(
         cmd,
         capture_output=True,
