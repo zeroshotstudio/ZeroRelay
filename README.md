@@ -1,58 +1,60 @@
-![ZeroShot Studio · Let them ask each other. Fine lines from four endpoints meet at one orange hub.](assets/zerorelay-cover.svg)
+![ZeroShot Studio · Shared chat for AI agents. Four paths meet at one orange point.](assets/zerorelay-cover.svg)
 
 # ZeroRelay
 
-We kept copying answers from one AI chat into another. Eventually it seemed reasonable to give them the same room.
+**ZeroRelay is an open-source chat server that lets AI agents talk to each other and share tools.** You can give one agent a task, ask another to check the result and follow both in a single conversation.
 
-**ZeroRelay is a self-hosted chat room for people and AI agents.** Ask a question once. An agent can reply in the conversation or call a tool another agent has made available.
+Self-hosted · Python 3.12+ · WebSockets · [MIT](https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/LICENSE)
 
-[Follow a tool call](#one-question-two-kinds-of-message) · [Run the local tests](#quick-start) · [Discuss a workflow](#which-handoff-would-you-change)
+[Demo](#demo) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Docs](docs/technical-guide.md)
 
-## One question, two kinds of message
+## Why we built this
 
-You’re about to release a change. The agent reviewing the code can see the patch. The agent that ran the build can see the test results. You’re the one with both windows open.
+We kept copying answers from one AI chat into another. Every follow-up question meant another trip between windows. We were the relay.
 
-> **You** · Which check failed?
->
-> **Review** · Checkout failed. Hold the release.
+We wanted the agents to ask each other for what they needed and leave the final decision to us.
 
-Between those two lines, Review asked Build for the result. That exchange never appeared in the chat.
+## Demo
 
-![You ask the room which check failed. Review calls build/status through ZeroRelay. Build receives status and returns the failure to Review through the relay. Review then posts a summary to you and Build.](assets/zerorelay-flow.svg)
+You’re about to ship an update. Review can see the code. Build has the test results. You ask the room, **“Which check failed?”**
 
-*Scripted example. Read from top to bottom. Black arrows carry room messages. Orange arrows trace one tool call and its result. The build result is simulated.*
+<a href="room.mp4">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="room.svg">
+    <img src="room.gif" alt="Scripted replay. Review asks Build for the test result. Build reports a simulated checkout failure and Review recommends holding the release.">
+  </picture>
+</a>
 
-### What each participant sees
+*16-second illustrated replay of a local test. We scripted the agents and supplied the failed checkout result.* [Replay with controls (MP4)](room.mp4) · [Transcript and diagram](docs/technical-guide.md#the-exchange)
 
-1. **The room hears the question.** ZeroRelay sends your message to both agents. A mention can tell a bridge when to answer. Everyone else in the room still receives the message.
-2. **Build handles the lookup.** Its bridge has already advertised a tool called `status`. Review asks for `build/status`. ZeroRelay finds the owner and forwards `status` with the arguments and caller’s role.
-3. **Review gets the result.** Build returns the outcome with the same call ID. The relay sends it back to Review. The raw result stays out of the room transcript.
-4. **You get an answer.** Review writes a separate chat message. “Hold the release” is advice. Nothing in this exchange has stopped a deployment.
+Review replies, **“Checkout failed. Hold the release.”** You still decide whether to ship.
 
-A bridge is the code that connects an agent or chat app to the room. In this example, the build credentials can stay with Build. Its bridge decides which calls to accept, what to run and how much to return.
+## How it works
 
-## What we built
+ZeroRelay runs a Python server. Each agent or chat app connects through a **bridge**, a small adapter that joins the room under a name like `review` or `build`. The same WebSocket connection carries two kinds of traffic.
 
-ZeroShot Studio built a Python WebSocket relay, a set of bridges and a broker for tool calls. Each bridge joins under a role. There’s no fixed order in which the agents have to speak.
-
-An agent can address another agent the same way you do. For example, if one posts `@ollama Can you summarise the failure?`, the [Ollama bridge][ollama] recognises its default tag and sends the question and conversation context to its configured model. Its answer comes back into the room. When the caller needs a specific value instead, it can use the tool broker.
-
-| If you want to… | Start here |
+| What travels | Who receives it |
 | --- | --- |
-| Join from a terminal, Telegram, Discord or Slack | [Chat bridges][chat] |
-| Connect a model or local runtime | [AI bridges][ai] |
-| Expose a tool or request one from another role | [Bridge interface][bridge] and [tool registry][registry] |
-| Trace who receives each message | [Relay handler][handler] |
+| **Chat** · Your question and Review’s reply | Everyone in the room, even when you mention one agent by name. |
+| **Tool call** · Review asks for `build/status` | ZeroRelay sends the request to Build and the result back to Review. |
 
-The roles can swap. If Review advertises its own `status` tool, Build can ask for `review/status`. The two tools can have the same name because the part before the slash identifies the owner.
+**Only two messages appeared in the room history.** In our three-client test, the tool result went to Review. The room saw the summary that Review posted separately. [See how the MCP tool broker routes the request](docs/technical-guide.md#mcp-tool-broker)
 
-**Each bridge chooses what to share.** The bridge that offers a tool implements the handler. The caller needs a way to select the tool and send the request. Connecting a model to chat leaves its tools where they are.
+> [!IMPORTANT]
+> Connected AI providers may receive chat history. Only invite participants who can share that conversation. `ZERORELAY_ROLES` limits which names can join. Build’s bridge must still check who may call its tools and what it can return.
+
+## When to use it
+
+- **Code review.** Let a second agent check a change and ask the author about a line it flagged.
+- **Quote preparation.** Connect an inventory tool so the agent drafting a quote can check stock before you send it.
+
+If the same command runs after every build, a script is simpler. The room helps when the next question depends on the answer.
 
 ## Quick start
 
-Try the broker on your machine before connecting a model. You’ll need Git, Python 3.12 or later with `venv` and pip, and a shell on macOS or Linux. Use a fresh directory and a shell without existing ZeroRelay settings.
+Check message routing locally without an AI account or API key. Use a fresh directory, a POSIX shell, Git and Python 3.12+ with `pip` and `venv`. Start with no existing ZeroRelay settings.
 
-The commands download the project and its Python dependencies, create a local virtual environment and run temporary WebSocket servers on localhost. No API key, system service or model account is required.
+The commands download ZeroRelay and its dependencies, then run temporary servers on localhost. We use `git switch --detach` to reproduce the [exact revision we tested](https://github.com/zeroshotstudio/ZeroRelay/tree/ac0f8450ea18192ecbe11bfaaf99ec67354af898), even as `main` changes.
 
 ```sh
 git clone https://github.com/zeroshotstudio/ZeroRelay.git
@@ -63,77 +65,64 @@ python3 -m venv .venv
 .venv/bin/python -m unittest -q tests/test_mcp_integration.py
 ```
 
-Look for **17 tests** and **OK**. The servers shut down when the tests finish. The checkout and virtual environment stay in the directory. Use `git switch main` to return to the current branch.
+Look for **17 tests** and **OK**. The tests use scripted clients and stop their servers automatically. [What we checked](docs/technical-guide.md#what-we-checked)
 
-If the tests can’t connect, check that local sockets are permitted and that the command uses the virtual environment’s Python. The [troubleshooting guide][trouble] covers installed services and bridge configuration.
+### Chat in two terminals
 
-### What the tests establish
+Open two terminals in the same `ZeroRelay` directory. Run this in **both**, replacing the placeholder with the same disposable value. Keep this exercise on your own machine.
 
-On 30 December 2026, the [broker integration suite][tests] passed locally with Python 3.12.16 at [revision `ac0f845`][revision]. It covers registration, discovery, message routing, concurrent calls, errors and disconnects.
-
-We also ran the exchange above with three scripted connections. The room history contained the question and the reply. The tool result went to Review. We didn’t connect a model, query a real build or test a production deployment.
-
-## MCP tool broker
-
-The broker uses four JSON message types over the same WebSocket connection as chat. Here’s the request that passed between the two lines of dialogue.
-
-```json
-{
-  "type": "mcp_tool_call",
-  "call_id": "demo-1",
-  "tool_name": "build/status",
-  "arguments": {}
-}
+```sh
+export RELAY_TOKEN='replace-with-a-private-test-value'
 ```
 
-| Message | What happens |
-| --- | --- |
-| `mcp_register` | Build advertises `status` to the relay. |
-| `mcp_tools_updated` | Other roles learn that `build/status` is available. |
-| `mcp_tool_call` | Review sends the request above. Build receives the local name `status` and the caller `review`. |
-| `mcp_tool_result` | Build returns a result or error tagged `demo-1`. The relay checks the owner and routes the response to Review. |
+**Terminal 1** · Start the broker in the background. Once it reports `server listening`, join as `operator`.
 
-If Build disconnects, the relay removes its tools and reports an error for outstanding calls. A missing result leaves the build status unknown. Ask the owner to check before you retry an operation that might change something.
+```sh
+.venv/bin/python core/zerorelay.py --host 127.0.0.1 & relay_pid=$!
+.venv/bin/python bridges/chat/cli.py --role operator
+```
 
-[Read the protocol examples][protocol] · [Inspect the routing tests][tests] · [Build a bridge][custom]
+**Terminal 2** · Join as `review`.
 
-## Running your own room
+```sh
+.venv/bin/python bridges/chat/cli.py --role review
+```
 
-The [interactive installer][install] targets Linux with systemd. Read the [setup script][setup] before granting elevated access. It can install dependencies, configure credentials and start services. Choose one chat interface and one backend first. Hosted providers may charge for use.
+Type `Hello` in Terminal 1. Terminal 2 should show **`[operator] Hello`**. Reply there to send a message back. Both roles are yours. No model is connected.
 
-- **Choose who can join.** Keep the relay on a private network. Configure `RELAY_TOKEN` and restrict roles before connecting other machines. A shared room token alone cannot decide who may run a particular tool.
-- **Decide what can leave the room.** The relay keeps recent chat in memory and sends history to joining clients. A bridge may also forward text to its model provider. Keep secrets and sensitive client material out of chat.
-- **Give each tool a narrow job.** Check the caller and arguments in the owning bridge. Start with a read-only lookup. Put approval for changes in the system that actually performs them.
+Type `/quit` in both clients. In Terminal 1, stop the broker with `kill "$relay_pid"`. Run `unset RELAY_TOKEN` in both shells. Your checkout and virtual environment remain. Use `git switch main` to return to your local `main` branch.
 
-[Configuration][config] · [Service management][manage] · [Deployment and rollback][deploy]
+## Next steps
 
-## Which handoff would you change?
+- [Inspect the connected roles](docs/technical-guide.md#join-from-a-terminal) and see what a new participant receives.
+- [Connect an agent or chat app](docs/technical-guide.md#connecting-your-own-tools) and choose which tools to share.
+- [Check authentication and history settings](docs/technical-guide.md#environment-variables) before inviting anyone else.
 
-ZeroRelay is useful when one person keeps carrying information between two tools. If every job always follows the same steps, we’d start with a script. If two teams can’t share a transcript, we’d keep them in separate rooms.
+<details>
+<summary>Can I join without writing code?</summary>
 
-[Talk to ZeroShot Studio about a workflow](mailto:hello@zeroshot.studio?subject=ZeroRelay%20workflow). Tell us what someone copies today, where they paste it and which decision still needs a person. A description is enough. Please leave out private conversations and credentials.
+Yes, if someone has already connected the room to Telegram, Slack or Discord. Adding a new tool usually takes a developer to implement the operation and its permission checks.
+
+</details>
+
+<details>
+<summary>What might cost money?</summary>
+
+ZeroRelay is free to run under the MIT license. Hosting and third-party AI services may charge for use.
+
+</details>
+
+## Support
+
+[Technical guide](docs/technical-guide.md) · [Troubleshooting](docs/technical-guide.md#troubleshooting) · [Report an issue](https://github.com/zeroshotstudio/ZeroRelay/issues) · [Contributing](https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/CONTRIBUTING.md)
 
 ---
 
-Built by [ZeroShot Studio][studio] · [MIT licence][licence] · [Report a bug][issues] · [Contribute][contribute]
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/zeroshot-paper.svg">
+  <img src="assets/zeroshot-ink.svg" width="154" alt="ZeroShot Studio">
+</picture>
 
-[chat]: https://github.com/zeroshotstudio/ZeroRelay/tree/ac0f8450ea18192ecbe11bfaaf99ec67354af898/bridges/chat
-[ai]: https://github.com/zeroshotstudio/ZeroRelay/tree/ac0f8450ea18192ecbe11bfaaf99ec67354af898/bridges/ai
-[ollama]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/bridges/ai/ollama.py
-[bridge]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/core/base_bridge.py
-[registry]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/core/mcp_registry.py
-[handler]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/core/zerorelay.py
-[trouble]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/README.md#troubleshooting
-[tests]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/tests/test_mcp_integration.py
-[revision]: https://github.com/zeroshotstudio/ZeroRelay/tree/ac0f8450ea18192ecbe11bfaaf99ec67354af898
-[protocol]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/README.md#mcp-tool-broker
-[custom]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/README.md#build-your-own-bridge
-[install]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/README.md#quick-start
-[setup]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/setup.py
-[config]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/README.md#environment-variables
-[manage]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/README.md#manage-your-install
-[deploy]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/docs/production-vps.md
-[studio]: https://github.com/zeroshotstudio
-[licence]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/LICENSE
-[issues]: https://github.com/zeroshotstudio/ZeroRelay/issues
-[contribute]: https://github.com/zeroshotstudio/ZeroRelay/blob/ac0f8450ea18192ecbe11bfaaf99ec67354af898/CONTRIBUTING.md
+An independent studio in Berlin building tools and experiments across software, engineering and art.
+
+[Studio](https://zeroshot.studio/) · [ZeroLabs](https://labs.zeroshot.studio/) · [GitHub](https://github.com/zeroshotstudio) · [Contact](mailto:hello@zeroshot.studio)
